@@ -1,0 +1,8 @@
+.env
+letsencrypt/
+acme-webroot/
+run/
+tmp/
+config/sites-enabled/
+*.pem
+*.key

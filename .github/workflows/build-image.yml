@@ -1,0 +1,51 @@
+name: Build Pterodactyl NGINX Proxy
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: nginx-proxy-publish
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate sources
+        run: |
+          for file in docker/start.sh docker/proxyctl tests/smoke.sh; do bash -n "$file"; done
+          python3 -m json.tool egg/egg-nginx-proxy.json >/dev/null
+      - name: Image name
+        id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Fresh local image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          pull: true
+          no-cache: true
+          load: true
+          tags: nginx-proxy:test
+      - name: Smoke tests
+        run: bash tests/smoke.sh nginx-proxy:test
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish tested image
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          set -euo pipefail
+          for tag in "build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 0.1.0 latest; do
+            docker tag nginx-proxy:test "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

@@ -1,0 +1,25 @@
+#!/bin/bash
+set -Eeuo pipefail
+umask 027
+base=/home/container
+ng=(nginx -p "$base/" -c "$base/run/nginx.conf")
+cb=(certbot --config-dir "$base/letsencrypt/config" --work-dir "$base/letsencrypt/work" --logs-dir "$base/letsencrypt/logs" --non-interactive)
+case "${1:-help}" in
+    help) printf '%s\n' 'check | reload | status | cert-list | renew | renew-test | cert DOMAIN EMAIL' ;;
+    check) "${ng[@]}" -t ;;
+    reload) "${ng[@]}" -t && "${ng[@]}" -s reload ;;
+    status) nginx -v; certbot --version; kill -0 "$(cat "$base/run/nginx.pid")"; echo '[nginx-proxy] Master running' ;;
+    cert-list) "${cb[@]}" certificates ;;
+    cert)
+        domain=${2:-}; email=${3:-}
+        python3 - "$domain" "$email" <<'PY'
+import re,sys
+name,email=sys.argv[1:]
+assert len(name)<=253 and name==name.lower() and len(name.split('.'))>=2 and all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', x) for x in name.split('.')), 'Invalid DNS name (ASCII lowercase, no wildcard)'
+assert re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) and not email.startswith('-'), 'Invalid email'
+PY
+        "${cb[@]}" certonly --webroot -w "$base/acme-webroot" --cert-name "$domain" -d "$domain" --email "$email" --agree-tos --keep-until-expiring ;;
+    renew) "${cb[@]}" renew --deploy-hook '/opt/nginx-proxy/proxyctl reload' ;;
+    renew-test) "${cb[@]}" renew --dry-run ;;
+    *) echo 'Unknown command; use help' >&2; exit 2 ;;
+esac

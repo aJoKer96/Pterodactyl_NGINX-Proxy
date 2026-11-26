@@ -1,0 +1,35 @@
+worker_processes 2;
+worker_shutdown_timeout 10s;
+pid /home/container/run/nginx.pid;
+error_log stderr warn;
+events { worker_connections 1024; }
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    server_tokens off;
+    access_log /dev/stdout;
+    client_body_temp_path /home/container/tmp/client;
+    proxy_temp_path /home/container/tmp/proxy;
+    fastcgi_temp_path /home/container/tmp/fastcgi;
+    uwsgi_temp_path /home/container/tmp/uwsgi;
+    scgi_temp_path /home/container/tmp/scgi;
+    client_max_body_size 64m;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_tickets off;
+    map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+    include /home/container/run/ingress.conf;
+    server {
+        listen 18080 default_server ${PROXY_OPTION};
+        server_name _;
+        include /home/container/run/guard.conf;
+        include /home/container/run/acme.conf;
+        location / { return 404; }
+    }
+    server {
+        listen 18443 ssl default_server ${PROXY_OPTION};
+        ssl_reject_handshake on;
+        server_name _;
+    }
+    include /home/container/config/sites-enabled/*.conf;
+}

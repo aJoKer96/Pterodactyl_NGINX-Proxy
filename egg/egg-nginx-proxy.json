@@ -1,0 +1,62 @@
+{
+  "_comment": "DO NOT EDIT: FILE GENERATED FOR PTERODACTYL PANEL - PTERODACTYL.IO",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-11-26T00:00:00+01:00",
+  "name": "Pterodactyl NGINX Proxy",
+  "author": "ajoker96@users.noreply.github.com",
+  "description": "Nginx + Certbot reverse proxy. Primary allocation 18080, secondary 18443; internal only; host TCP forwarder with PROXY v2.",
+  "features": null,
+  "docker_images": {
+    "NGINX Proxy (rolling v0.1)": "ghcr.io/ajoker96/pterodactyl_nginx-proxy:0.1.0"
+  },
+  "file_denylist": [],
+  "startup": "/opt/nginx-proxy/start.sh",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"[nginx-proxy] ready\"}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nset -euo pipefail\nmkdir -p /mnt/server/config/sites-enabled /mnt/server/config/examples /mnt/server/acme-webroot /mnt/server/letsencrypt /mnt/server/run /mnt/server/tmp\necho 'NGINX Proxy persistent directories prepared.'\n",
+      "container": "ghcr.io/ptero-eggs/installers:debian",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "HTTPS port",
+      "description": "Must match the additional internal allocation.",
+      "env_variable": "HTTPS_PORT",
+      "default_value": "18443",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|integer|in:18443",
+      "field_type": "text"
+    },
+    {
+      "name": "PROXY protocol",
+      "description": "1: HAProxy sends PROXY v2. 0: direct test only, no PROXY header.",
+      "env_variable": "PROXY_PROTOCOL",
+      "default_value": "1",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|in:0,1",
+      "field_type": "text"
+    },
+    {
+      "name": "Trusted TCP forwarder IP",
+      "description": "Actual TCP source IP of host forwarder; enforce backend firewall isolation.",
+      "env_variable": "TRUSTED_PROXY_IP",
+      "default_value": "172.18.0.1",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|ipv4",
+      "field_type": "text"
+    }
+  ]
+}

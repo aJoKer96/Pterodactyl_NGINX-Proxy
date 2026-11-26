@@ -1,0 +1,26 @@
+# Dedicated minimal HAProxy config. If HAProxy is already installed, merge
+# these frontends/backends instead of overwriting its existing configuration.
+global
+    log /dev/log local0
+    user haproxy
+    group haproxy
+
+defaults
+    log global
+    mode tcp
+    option tcplog
+    timeout connect 5s
+    timeout client 5m
+    timeout server 5m
+
+frontend nginx_proxy_http
+    bind 0.0.0.0:80
+    default_backend nginx_proxy_http_backend
+backend nginx_proxy_http_backend
+    server nginx 172.18.0.1:18080 send-proxy-v2
+
+frontend nginx_proxy_https
+    bind 0.0.0.0:443
+    default_backend nginx_proxy_https_backend
+backend nginx_proxy_https_backend
+    server nginx 172.18.0.1:18443 send-proxy-v2
