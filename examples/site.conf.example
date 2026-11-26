@@ -3,14 +3,12 @@
 server {
     include /home/container/run/listen-http.conf;
     server_name example.com;
-    include /home/container/run/guard.conf;
     include /home/container/run/acme.conf;
-    location / { return 308 https://example.com$request_uri; }
+    location / { return 308 https://example.com$proxy_https_suffix$request_uri; }
 }
 server {
     include /home/container/run/listen-https.conf;
     server_name example.com;
-    include /home/container/run/guard.conf;
     ssl_certificate /home/container/letsencrypt/config/live/example.com/fullchain.pem;
     ssl_certificate_key /home/container/letsencrypt/config/live/example.com/privkey.pem;
     location / {
@@ -21,7 +19,7 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Forwarded-Port $server_port;
         proxy_set_header Forwarded "";
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;

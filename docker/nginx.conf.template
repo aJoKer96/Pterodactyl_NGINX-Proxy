@@ -18,16 +18,15 @@ http {
     ssl_session_cache shared:SSL:10m;
     ssl_session_tickets off;
     map $http_upgrade $connection_upgrade { default upgrade; '' close; }
-    include /home/container/run/ingress.conf;
+    map $server_port $proxy_https_suffix { default "${HTTPS_SUFFIX}"; }
     server {
-        listen 18080 default_server ${PROXY_OPTION};
+        listen ${SERVER_PORT} default_server;
         server_name _;
-        include /home/container/run/guard.conf;
         include /home/container/run/acme.conf;
         location / { return 404; }
     }
     server {
-        listen 18443 ssl default_server ${PROXY_OPTION};
+        listen ${HTTPS_PORT} ssl default_server;
         ssl_reject_handshake on;
         server_name _;
     }

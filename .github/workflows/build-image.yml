@@ -34,7 +34,9 @@ jobs:
           load: true
           tags: nginx-proxy:test
       - name: Smoke tests
-        run: bash tests/smoke.sh nginx-proxy:test
+        run: |
+          bash tests/smoke.sh nginx-proxy:test 80 443
+          bash tests/smoke.sh nginx-proxy:test 18080 18443
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -45,7 +47,7 @@ jobs:
           IMAGE: ${{ steps.image.outputs.name }}
         run: |
           set -euo pipefail
-          for tag in "build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 0.1.0 latest; do
+          for tag in "build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 0.2.1 latest; do
             docker tag nginx-proxy:test "$IMAGE:$tag"
             docker push "$IMAGE:$tag"
           done

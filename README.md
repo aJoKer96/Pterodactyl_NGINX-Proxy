@@ -1,85 +1,85 @@
-# Pterodactyl_NGINX-Proxy v0.1.0
+# Pterodactyl_NGINX-Proxy v0.2.1
 
-Ein dedizierter, administrativer Nginx-Reverse-Proxy für Pterodactyl 1.x. Debian 13 Slim, Nginx, Certbot, kein PHP/SQL. Architektur bewusst ohne privilegierten Container, Host-Networking, Docker-Socket oder Änderungen am Panel.
+Direkter NGINX-Reverse-Proxy für Pterodactyl/Wings: Debian 13 Slim, NGINX, Certbot, kein PHP/SQL. Entwickelt für das Panel 2.0.0-beta.3 mit Dynamic Allocations und Wings 1.13.5. Kein HAProxy, kein PROXY-Protokoll, kein Host-Networking, kein Docker-Socket und keine zusätzlichen Container-Capabilities.
 
 ## Architektur
 
-Pterodactyl Panel 1.15.2 verweigert Allocations <= 1024 ([Quellcode](https://github.com/pterodactyl/panel/blob/v1.15.2/app/Services/Allocations/AssignmentService.php)). Deshalb:
-
 ```
-Internet :80/:443 -> HAProxy (Host, TCP + PROXY v2)
-                   -> 172.18.0.1:18080/:18443 -> NGINX Proxy (Wings)
-                   -> 172.18.0.1:15400 -> JK-Webstack (HTTP)
+Internet TCP 80/443
+  -> öffentliche IPv4 der Wings-Node:80/443 (Docker-Portmapping)
+  -> NGINX-Proxy-Container:80/443
+  -> interne Backend-Allocation (z. B. 172.18.0.1:15400, JK-Webstack)
 ```
 
-HAProxy leitet Bytes weiter; TLS, SNI, Routing, Zertifikate und HTTP-Header bleiben Nginx-Aufgabe. HAProxy ist eine kleine separate Host-Komponente, nicht über Pterodactyl verwaltet. Auf dem bisherigen Wings-Host wurden interne Allocations als Bindings an der Bridge-IP angezeigt. Die tatsächliche Bindung mit `docker ps` kontrollieren; nicht pauschal davon ausgehen, dass 127.0.0.1 auf jedem Wings-Host umgesetzt wird. Die Beispieladresse 172.18.0.1 ist an den tatsächlichen Host anzupassen. Kein direkter Zugriff aus dem Internet auf die Backend-Ports! Diese v0.1 ist IPv4-first; keine AAAA-Einträge ohne funktionierenden IPv6-Frontend-Pfad.
+`127.0.0.1` kann von Wings auf die Docker-Bridge-IP umgesetzt werden. Für den Proxy selbst daher die **öffentliche Node-IPv4** wählen; für Backends die tatsächliche interne Bindung prüfen. NGINX nimmt direkt HTTP/TLS an. Header werden im VHost-Beispiel aus der tatsächlichen TCP-Quelladresse des NGINX-Prozesses neu gesetzt, statt Client-Header zu vertrauen. Die Erhaltung der öffentlichen Client-IP hängt vom Netzwerkpfad/Docker-NAT ab und ist extern zu testen. IPv4-first: AAAA nur bei funktionierendem IPv6-Pfad setzen.
 
-## 1. GitHub und Image
+## Portkonfiguration
 
-Neues Repository [`aJoKer96/Pterodactyl_NGINX-Proxy`](https://github.com/aJoKer96/Pterodactyl_NGINX-Proxy) anlegen, alle Dateien inkl. `.github` pushen. Der Workflow leitet den GHCR-Pfad aus dem vollständigen Repository-Namen in Kleinbuchstaben ab: `ghcr.io/ajoker96/pterodactyl_nginx-proxy:0.1.0`. Bei anderen Repository-Namen muss die Image-URL im Egg entsprechend angepasst werden. Workflow startet auf main, täglich (03:23 UTC) und manuell. `pull` und `no-cache` sind aktiviert; APT-Pakete werden aktualisiert. Die CI veröffentlicht erst nach Smoke-Tests. Tags `0.1.0` und `latest` sind rollierend, `build-<run-id>-<attempt>` identifiziert einen Build. Für streng unveränderliche Deployments den Digest verwenden. GHCR-Paket öffentlich machen oder Registry-Zugriff in Wings konfigurieren.
+HTTP verwendet `SERVER_PORT` (Primary Allocation, empfohlen 80). HTTPS verwendet `HTTPS_PORT` (Egg-Variable, Standard 443), passend zur zusätzlichen Allocation auf derselben IP. Beide Ports können unabhängig zwischen 1 und 65535 gewählt werden, müssen aber verschieden sein. Beispiel: `18080, 18443` im Dynamic-Allocations-Feld und `HTTPS_PORT=18443` unter Startup. Wings liefert den Primary-Port automatisch, aber das Image kann zusätzliche Host-Mappings nicht zuverlässig ermitteln; die HTTPS-Variable wird nicht automatisch synchronisiert. `EXPOSE 80/tcp 443/tcp` sind nur Default-Metadaten, keine Einschränkung. Bei anderen Ports die externe Firewall entsprechend prüfen. Let's Encrypt HTTP-01 benötigt weiterhin extern TCP 80, auch wenn der HTTP-Listener intern einen anderen Port verwendet. Ohne Weiterleitung von öffentlichem Port 80 ist HTTP-01 bei abweichendem HTTP-Port nicht möglich.
 
-Für ein leeres GitHub-Repository:
+## 1. Release bauen und veröffentlichen
+
+Source-ZIP in das **bestehende** Git-Repository entpacken. Alte Host-Forwarder-Vorlage und altes doppeltes Egg ausdrücklich entfernen, da ZIP-Entpacken keine Dateien löscht:
+
+```powershell
+git rm --ignore-unmatch host/haproxy.cfg.example egg/egg-jk-nginx.json examples/site-v0.2.conf.example
+git add .
+git commit -m "v0.2.1 - Make HTTP and HTTPS allocations configurable"
+git push origin main
+```
+
+GitHub Actions führt Syntaxprüfung, frischen Debian-Image-Build und Docker-Smoke-Tests aus. Nur bei Erfolg wird `ghcr.io/ajoker96/pterodactyl_nginx-proxy:0.2.1` (sowie `latest` und ein build-spezifischer Tag) veröffentlicht. Den erfolgreichen Workflow abwarten. Das GHCR-Paket muss für Wings erreichbar sein. Tägliche Builds um 03:23 UTC aktualisieren Debian-Pakete. `0.2.1` und `latest` sind absichtlich rollierende Tags, Digest für reproduzierbares Rollback festhalten. `0.1.0` und `0.2.0` werden nicht mehr durch den neuen Workflow überschrieben. Kein automatisches Deployment.
+
+## 2. Vorprüfung auf dem Wings-Host (Root-Server, nicht Panel-V-Server)
 
 ```bash
-git init
-git add .
-git commit -m "Initial release Pterodactyl NGINX Proxy v0.1.0"
-git branch -M main
-git remote add origin https://github.com/aJoKer96/Pterodactyl_NGINX-Proxy.git
-git push -u origin main
+ss -ltnup '( sport = :80 or sport = :443 )'
+docker ps --format 'table {{.Names}}\t{{.Ports}}\t{{.Image}}'
+ip -4 addr show pterodactyl0
 ```
 
-## 2. Pterodactyl
+Bei belegten Ports zuerst Ursache prüfen (Wings, Webserver, Docker, ggf. alter HAProxy); keine Dienste pauschal beenden. Docker-Portmapping kann auch ohne `ss`-Listener aktiv sein. Provider-/Host-Firewall für öffentliche TCP 80/443 kontrollieren. Docker kann normale INPUT-Regeln umgehen; keine UDP-Freigabe nötig, auch wenn Wings beide Protokolle publiziert. Backend-Ports nicht öffentlich freigeben. Falls Wings selbst Port 443 belegt oder dessen Zertifikatsverlängerung auf Port 80 angewiesen ist, zuerst separate Lösung planen. Keine automatische Firewall-/Dienständerung.
 
-- Egg `egg/egg-nginx-proxy.json` importieren (Admin > Nests).
-- Node: zwei **interne** Allocations auf der Bridge-IP (in diesem Beispiel 172.18.0.1:18080 und 172.18.0.1:18443); die tatsächliche Docker-Bindung kontrollieren. Wenn stattdessen 127.0.0.1 verwendet wird, HAProxy-Ziel und Firewall-Regeln entsprechend der tatsächlichen Bindung anpassen. Keine öffentliche IP für diese Ports.
-- Server: Primary 18080, Additional 18443, Start `/opt/nginx-proxy/start.sh`; Standardvariablen `HTTPS_PORT=18443`, `PROXY_PROTOCOL=1`, `TRUSTED_PROXY_IP=172.18.0.1` (tatsächliche Quell-IP des Host-Forwarders einsetzen). 512 MiB RAM, 1 GiB Disk, 100% CPU als Ausgangspunkt, nach Bedarf erhöhen. Nur vertrauenswürdiger Administrator als Owner; kein Kunde/anderer Serverbenutzer. Config- und Certbot-Dateien sind durch den Serverbesitzer lesbar!
-- Starten; Konsole meldet `[nginx-proxy] ready`. Kein Zertifikat nötig für den ersten Start. Unbekannte HTTP-Hosts liefern 404 (außer ACME-Challenge), unbekannte TLS-SNI werden abgewiesen.
-- `PROXY_PROTOCOL=0` ist nur ein temporärer interner Testmodus für direkten HTTP-Zugriff, kein Produktionsmodus mit dem mitgelieferten HAProxy.
+Der Proxy bleibt UID/GID 1000. Wings entfernt normalerweise NET_BIND_SERVICE, Docker setzt meist `net.ipv4.ip_unprivileged_port_start=0` im Container. Das Startup prüft diesen Wert; wenn einer der konfigurierten Ports darunter liegt, wird mit Diagnose abgebrochen. Nicht den globalen Host-Sysctl ändern oder Container privilegieren. Falls nötig zuerst die tatsächliche Wings-Konfiguration untersuchen. `EXPOSE` ist nur Image-Metadatum; die beiden Allocations müssen im Panel gesetzt werden.
 
-## 3. Root-Host: TCP-Forwarder und Isolation
+## 3. Bestehenden Proxy migrieren (empfohlen)
 
-Vorher `ss -ltnp '( sport = :80 or sport = :443 )'` und `ip -4 addr show pterodactyl0` prüfen. Vorhandene Listener, insbesondere Wings, nicht blind stoppen. Falls Wings eigene Zertifikate nutzt, dessen bisherige Erneuerung unabhängig beibehalten; der Proxy darf nicht die Panel-/Wings-API unterbrechen.
+1. Proxy im Panel stoppen. Backup der persistenten Serverdateien erstellen; insbesondere `config/` und `letsencrypt/` inklusive Symlinks, privater Schlüssel und Renewal-Konfiguration. Export des alten Eggs, alte Allocation-Zuordnung, Image-Tag/Digest und Startup-Konfiguration für Rollback notieren. Keine Neuinstallation notwendig.
+2. Das **bestehende** Egg unter Admin > Eggs aus `egg/egg-nginx-proxy.json` aktualisieren (Update from import), nicht duplizieren. Dadurch bleiben Egg-ID, bestehende Server-Zuordnungen und Dynamic-Allocations-Presets erhalten. Pterodactyl 2.0-beta.3 löscht beim Import-Update nicht mehr enthaltene Egg-Variablen; `PROXY_PROTOCOL` und `TRUSTED_PROXY_IP` sind absichtlich entfernt. `HTTPS_PORT` wird mit Standard 443 wieder eingeführt; bei Upgrade von v0.1.0 kann der alte Serverwert 18443 erhalten bleiben, deshalb explizit prüfen und setzen. Falls mehrere Server das Egg verwenden, alle in der Migration berücksichtigen.
+3. Beim gestoppten Proxy unter Admin > Servers > Proxy > Build, in Dynamic Allocations die **öffentliche Node-IPv4** und `80, 443` eingeben. 80 wird Primary, 443 Additional. Speichern; alte nicht gewünschte Bindings werden freigegeben. Falls ein Egg-Preset existiert, auf `80, 443` umstellen, damit neue Server korrekt vorgeschlagen werden. Kein manueller Allocation-Pool nötig.
+4. Unter Startup das Docker-Image explizit auf `ghcr.io/ajoker96/pterodactyl_nginx-proxy:0.2.1` setzen und Startup `/opt/nginx-proxy/start.sh` kontrollieren. `HTTPS_PORT` explizit passend zur zusätzlichen Allocation setzen (443 für die Standardkonfiguration). Das Egg-Update allein ändert das gespeicherte Image des bestehenden Servers nicht zuverlässig. Falls die neue Option nicht sofort sichtbar ist, Seite neu laden.
+5. Sicherstellen, dass der neue Build in GHCR veröffentlicht ist. Auf dem Wings-Host bei Bedarf `docker pull ghcr.io/ajoker96/pterodactyl_nginx-proxy:0.2.1` ausführen. Dann über das Panel starten. Konsole muss `[nginx-proxy] ready` melden; danach `docker ps` auf beide öffentlichen Mappings kontrollieren. Das Image validiert beide Listener-Ports, kann aber das zusätzliche Host-Portmapping nicht selbst zuverlässig prüfen.
+6. Vorhandene VHosts mit `run/listen-http.conf`, `run/listen-https.conf`, `run/guard.conf` funktionieren weiter: Startup erzeugt neue Listener und leere alte Kompatibilitäts-Includes. Bei abweichendem HTTPS-Port vorhandene VHosts mit festem HTTPS-Redirect oder `X-Forwarded-Port 443` auf die neue Vorlage (`$proxy_https_suffix`, `$server_port`) umstellen. Der Standard 80/443 ist davon nicht betroffen. Eigene VHosts mit fest codierten alten Listenern, `proxy_protocol`, `real_ip_header proxy_protocol` oder alten Trust-Regeln müssen manuell geprüft und auf direkte Listener umgestellt werden. Generierte `run/`-Dateien nicht manuell bearbeiten. Bestehende Beispiele werden nicht überschrieben; die neue Vorlage liegt unter `config/examples/site-v0.2.1.conf.example`.
 
-HAProxy aus Debian installieren (`apt install haproxy`). `host/haproxy.cfg.example` lokal als Vorlage nutzen, Ziel-IP prüfen. Bei bestehender HAProxy-Installation die Frontends/Backends in die vorhandene Konfiguration integrieren, nicht überschreiben. Sonst vorhandene Konfiguration sichern und dedizierte Vorlage als `/etc/haproxy/haproxy.cfg` übernehmen. `haproxy -c -f /etc/haproxy/haproxy.cfg` muss erfolgreich sein. Dann `systemctl enable --now haproxy` bzw. `systemctl reload haproxy`. Falls bestehender Webserver Ports belegt, erst nach getestetem Migrationsplan umschalten.
-
-**Sicherheitsvoraussetzung:** Der PROXY-Header ist nicht authentifiziert. Nginx akzeptiert ihn nur von `TRUSTED_PROXY_IP` und lehnt HTTP anderer Quelladressen ab; bei Docker-Hairpin/Userland-Proxy können andere Container jedoch ggf. als Gateway erscheinen. Die zwei Forwarder-Zielports müssen deshalb exklusiv für lokale Host-Prozesse erreichbar sein. Zusätzlich Backend-Ports 15400/15404 nicht öffentlich routen. Provider-Firewall und Host-Firewall prüfen; Docker-Publishing kann reguläre INPUT-Firewallregeln umgehen. Beispiel für Docker mit iptables-Backend, **nur nach Prüfung der bestehenden Regeln** (nicht automatisch anwenden):
-
-```
-iptables -I INPUT 1 ! -i lo -d 172.18.0.1 -p tcp -m multiport --dports 18080,18443 -j DROP
-iptables -I DOCKER-USER 1 -p tcp -m conntrack --ctorigdst 172.18.0.1 --ctorigdstport 18080 -j DROP
-iptables -I DOCKER-USER 1 -p tcp -m conntrack --ctorigdst 172.18.0.1 --ctorigdstport 18443 -j DROP
-```
-
-Bei nftables-Backend entsprechendes Regelwerk in eigener Chain mit geeigneter Priorität erstellen; die obigen Regeln sind nicht universell. Sie sind absichtlich nicht als automatisches Host-Skript enthalten. Aus einem anderen Pterodactyl-Container **beide** Host-Zielports testen (Verbindung muss scheitern), direkt an die Proxy-Container-IP muss HTTP mit PROXY-Header 403 liefern, vom HAProxy über Port 80 muss HTTP funktionieren. Echte Client-IP in Logs prüfen. Regeln persistent verwalten. Keine IP-basierte Authentifizierung allein auf Basis von Forwarded-Headern. HTTP/HTTPS 80/443 TCP in Provider-/Host-Firewall freigeben, keine UDP-Freigabe nötig.
+Für einen neuen Proxy das Egg importieren und in der nativen Servererstellung öffentliche Node-IP und `80, 443` wählen. Nur vertrauenswürdiger Administrator als Owner (Zugriff auf Schlüssel und Configs). 512 MiB RAM, 1 GiB Disk, 100% CPU als Ausgangspunkt.
 
 ## 4. Erste Domain und HTTPS
 
-1. DNS-A-Record auf die öffentliche Root-IP setzen. HTTP/80 muss aus dem Internet den HAProxy und Nginx erreichen. Falls Cloudflare genutzt wird, für den Ersttest DNS-only und richtige TLS-Konfiguration prüfen.
-2. In Pterodactyl-Konsole `cert example.com admin@example.com` eingeben. Nur echte eigene Domain und E-Mail benutzen, kein Wildcard. Certbot nutzt HTTP-01 webroot. Der Default-vHost beantwortet die Challenge auch vor Einrichtung des eigentlichen VHosts.
-3. Nach erfolgreichem Certbot-Lauf `config/examples/site.conf.example` nach `config/sites-enabled/example.com.conf` kopieren. Alle `example.com` ersetzen und `proxy_pass` auf gewünschten internen Backend-Port einstellen (z. B. `http://172.18.0.1:15400`). Datei nur als `.conf` aktivieren, wenn Zertifikat vorhanden ist.
-4. In Konsole `check`, dann `reload` ausführen. HTTPS und HTTP-Redirect von extern prüfen. Backend-Erreichbarkeit aus dem Proxy-Container separat prüfen (z. B. `docker exec <proxy-id> curl -I http://172.18.0.1:15400/`). Falls Docker-Hairpin zum Backend nicht funktioniert, Netzwerkregeln/Backend-Adresse gezielt prüfen statt Host-Networking einzuschalten.
-5. `renew-test` prüft die Verlängerung über Let's-Encrypt-Staging. `renew` wird nach 60 Sekunden und dann alle 12 Stunden automatisch ausgeführt; nur fällige Zertifikate werden erneuert, danach wird Nginx bei erfolgreicher Erneuerung neu geladen. Verlängerung funktioniert nur bei laufendem Proxy und erreichbarer Challenge.
+Nach Start liefert ein unbekannter HTTP-Host 404, HTTPS mit unbekanntem SNI lehnt den TLS-Handshake ab. Das ist normal, solange noch kein VHost eingerichtet ist. Der HTTP-Default-VHost bedient bereits die ACME-Challenge.
 
-phpMyAdmin nicht ungeprüft öffentlich machen. Eine Domain pro VHost. DNS-01/Wildcards, HTTP/3 und TCP-/UDP-Proxy für Gameserver sind bewusst nicht Teil dieses MVP. Große Uploads/Timeouts anpassen. Reverse-Proxy-Header werden im Beispiel überschrieben (kein blindes Vertrauen auf Client-XFF); Anwendungen müssen den Proxy korrekt als vertrauenswürdig konfigurieren.
+1. DNS-A-Record einer eigenen Domain auf die öffentliche IPv4 der Wings-Node setzen. Öffentlicher TCP-Port 80 muss den HTTP-Listener erreichen (auch bei einem abweichenden internen HTTP-Port). Bei Cloudflare zum Ersttest gegebenenfalls DNS-only nutzen und keine unpassenden AAAA-Einträge setzen.
+2. In Pterodactyl-Konsole `cert example.com admin@example.com` mit eigener Domain/E-Mail ausführen. Certbot nutzt HTTP-01 per Webroot. Keine Wildcards. Private Schlüssel und Zertifikate bleiben persistent.
+3. `config/examples/site-v0.2.1.conf.example` nach `config/sites-enabled/example.com.conf` kopieren, alle `example.com` ersetzen, `proxy_pass` auf den tatsächlichen internen Backend-Port setzen, z. B. `http://172.18.0.1:15400`. Erst nach erfolgreicher Zertifikatserstellung aktivieren. Kein ungeprüftes öffentliches phpMyAdmin.
+4. `check`, dann `reload` in der Konsole. HTTP-Redirect und HTTPS von einem externen Gerät testen. Backend-Verbindung separat aus dem Proxy-Container prüfen (`docker exec <proxy-id> curl -I http://172.18.0.1:15400/`). Docker-Hairpin-/Firewall-Probleme gezielt prüfen, kein Host-Networking einschalten. Wenn die Backend-Anwendung Forwarded-Header verwendet, nur diesem Proxy vertrauen und direkten externen Zugriff auf das Backend verhindern.
+5. `renew-test` testet Verlängerung mit Let's Encrypt Staging. `renew` läuft automatisch 60 Sekunden nach Start und dann alle 12 Stunden. Fällige Zertifikate werden erneuert, anschließend Reload über Deploy-Hook. Der Proxy muss dafür laufen und die HTTP-01-Challenge erreichbar sein.
 
-## 5. Konsolenkommandos
+## 5. Konsolenbefehle (unverändert)
 
 | Befehl | Funktion |
 |---|---|
-| `help` | Befehlsübersicht |
-| `check` | nginx -t |
-| `reload` | Konfiguration testen, dann Reload |
-| `status` | Versionen / Prozess |
-| `cert DOMAIN EMAIL` | Einzelzertifikat per HTTP-01 beziehen |
-| `cert-list` | Zertifikate anzeigen |
-| `renew` | Fällige Zertifikate erneuern |
-| `renew-test` | Testverlängerung |
+| `help` | Übersicht |
+| `status` | Versionen und Master-Prozess |
+| `check` | NGINX-Konfiguration testen |
+| `reload` | Testen und neu laden |
+| `cert DOMAIN EMAIL` | Einzelzertifikat via HTTP-01 |
+| `cert-list` | Zertifikate auflisten |
+| `renew` | Fällige Zertifikate verlängern |
+| `renew-test` | Verlängerung testen |
 
-Alternativ auf dem Host `docker exec <proxy-id> proxyctl check` usw. Das Image verwendet bewusst einen festen Startup-Pfad, keine Auswertung beliebiger STARTUP-Shell-Befehle. Stop mit Pterodactyl ^C bzw. SIGTERM führt zu graceful Nginx-Shutdown.
+Alternativ `docker exec <proxy-id> proxyctl check` usw. Konfigurationsfehler verhindern bewusst den Start/Reload; im Dateimanager/SFTP korrigieren. Stop per SIGTERM / ^C. Kein DNS-01, HTTP/3, Game-TCP-/UDP-Proxy in diesem Release.
 
-## 6. Daten und Updates
+## 6. Rollback und Tests
 
-`/home/container` bleibt durch Pterodactyl persistent. `config/sites-enabled/` enthält aktive VHosts; `config/examples/` enthält unverbindliche Beispiele; `letsencrypt/` enthält private Schlüssel, ACME-Account und Renewal-Konfiguration; `acme-webroot/` enthält Challenge-Dateien; `run/` und `tmp/` sind generiert. Private Schlüssel niemals zu Git pushen; Backups verschlüsselt, zugriffsbeschränkt und mit Symlinks sichern.
+Bei Problemen Proxy stoppen, altes Egg aus dem Export wiederherstellen, vorherige Allocation-Zuordnung und ursprüngliches Image/Digest sowie Startup-Werte setzen. Alte Architektur benötigt für öffentlichen Zugang den damaligen Forwarder, sofern eingerichtet. Persistente Konfiguration nur aus Backup wiederherstellen, falls verändert. Nicht gleichzeitig zwei Proxy-Container mit denselben öffentlichen Ports betreiben. Private Schlüssel nie in Git speichern.
 
-Nach erfolgreichem GitHub-Build: Pterodactyl-Backup/Sicherung bei sauber gestopptem Proxy, neu starten und Image-ID/Version prüfen. Falls Wings nicht aktualisiert: Image gezielt auf dem Host pullen, dann über Panel neu starten; Reinstall nur bei Bedarf. Installation legt lediglich fehlende Verzeichnisse an. Alte funktionierende Digest-Version für Rollback festhalten. Bei fehlerhafter VHost-Konfiguration startet das Image absichtlich nicht; über Dateimanager/SFTP korrigieren. Der Workflow führt HTTP-/TLS-/Proxy-/ACME-Webroot-/Reload-/Stop-Smoke-Tests aus, **kein** vollständiges Schwachstellenaudit oder reales Let's-Encrypt-Zertifikat in CI. HAProxy und Host-Firewall sind vor Produktivsetzung separat zu testen. Kein automatisches Deployment.
+Lokaler Test (außerhalb Docker, temporär angepasste Pfade): NGINX als unprivilegierter Benutzer mit 80/443 und 18080/18443, HTTP 404, TLS mit lokalem Testzertifikat, korrekter HTTPS-Redirect, generierte Listener-Includes, Ablehnung ungültiger/doppelter Ports bestanden. CI-Smoke-Tests laufen für 80/443 und 18080/18443 mit read-only rootfs, ohne Capabilities, HTTP/TLS, ACME-Webroot, Redirect, Header und Reload. Docker/GHCR-Build, Wings-Netzwerk und reale Let's-Encrypt-Ausstellung/Verlängerung sind vor Produktivbetrieb zu prüfen. Kein vollständiges Sicherheitsaudit.

@@ -11,5 +11,6 @@ COPY examples/ /opt/nginx-proxy/examples/
 RUN chmod 0755 /opt/nginx-proxy/start.sh /opt/nginx-proxy/proxyctl; chown -R root:root /opt/nginx-proxy
 USER 1000:1000
 WORKDIR /home/container
+EXPOSE 80/tcp 443/tcp
 STOPSIGNAL SIGTERM
 CMD ["/opt/nginx-proxy/start.sh"]
