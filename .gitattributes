@@ -1,0 +1,11 @@
+* text=auto
+*.sh text eol=lf
+docker/proxyctl text eol=lf
+docker/cert-health text eol=lf
+*.py text eol=lf
+Dockerfile text eol=lf
+*.template text eol=lf
+*.conf text eol=lf
+*.example text eol=lf
+*.php text eol=lf
+*.yml text eol=lf

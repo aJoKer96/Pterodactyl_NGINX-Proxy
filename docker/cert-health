@@ -1,0 +1,39 @@
+#!/bin/bash
+# Called by proxyctl and Docker. No network requests or key material in output.
+set -Eeuo pipefail
+cd /home/container
+shopt -s nullglob
+rc=0
+now=$(date +%s)
+files=(letsencrypt/config/live/*/fullchain.pem)
+for file in "${files[@]}"; do
+    name=${file%/*}
+    if ! openssl x509 -in "$file" -noout -checkend 1209600 >/dev/null 2>&1; then
+        echo "[nginx-proxy] ALERT: ${name##*/} is unreadable or expires within 14 days" >&2
+        rc=1
+    fi
+done
+for conf in letsencrypt/config/renewal/*.conf; do
+    name=${conf##*/}
+    if [[ ! -s letsencrypt/config/live/${name%.conf}/fullchain.pem ]]; then
+        echo "[nginx-proxy] ALERT: missing certificate for ${name%.conf}" >&2
+        rc=1
+    fi
+done
+if [[ -f run/renew.failed || -f run/reload.pending ]]; then
+    echo '[nginx-proxy] ALERT: renewal failed or reload pending. Inspect logs and retry renew.' >&2
+    rc=1
+fi
+if [[ -s run/renew.ok ]]; then
+    stamp=$(<run/renew.ok)
+    age_limit=93600
+else
+    stamp=$(<run/renew.started)
+    age_limit=3600
+fi
+if ! [[ "$stamp" =~ ^[0-9]{1,11}$ ]] || (( now - 10#$stamp > age_limit || now < 10#$stamp )); then
+    echo '[nginx-proxy] ALERT: no recent successful renewal check' >&2
+    rc=1
+fi
+if (( rc == 0 )); then echo "[nginx-proxy] Certificate checks OK (${#files[@]} managed certificates)"; fi
+exit "$rc"

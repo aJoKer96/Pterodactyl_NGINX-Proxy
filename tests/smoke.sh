@@ -47,12 +47,14 @@ done
 [[ $(curl -s -o /dev/null -w '%{http_code}' "$http/") == 404 ]]
 docker exec "$proxy" bash -c 'mkdir -p acme-webroot/.well-known/acme-challenge; echo smoke > acme-webroot/.well-known/acme-challenge/token'
 [[ $(curl -fsS "$http/.well-known/acme-challenge/token") == smoke ]]
+docker exec "$proxy" proxyctl cert-health
 # Unknown TLS SNI must not serve a default certificate.
 if curl -kfsS --noproxy '*' --resolve "unknown.invalid:$https_port:127.0.0.1" "https://unknown.invalid:$https_port/"; then
     echo 'Unexpected successful unknown-SNI request' >&2; exit 1
 fi
 # Local self-signed fixture only; no ACME network calls.
 docker exec "$proxy" bash -c 'mkdir -p letsencrypt/config/live/example.com; openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=example.com -keyout letsencrypt/config/live/example.com/privkey.pem -out letsencrypt/config/live/example.com/fullchain.pem >/dev/null 2>&1'
+if docker exec "$proxy" proxyctl cert-health; then echo "Missing expiry warning"; exit 1; fi
 docker exec "$proxy" sed "s@172.18.0.1:15400@$backend:9000@" /opt/nginx-proxy/examples/site.conf.example | docker exec -i "$proxy" tee config/sites-enabled/smoke.conf >/dev/null
 docker exec "$proxy" sed -i '/server_name example.com;/a\    include /home/container/run/guard.conf;' config/sites-enabled/smoke.conf
 docker exec "$proxy" proxyctl reload

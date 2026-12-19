@@ -63,11 +63,13 @@ shutdown() {
 trap 'shutdown 0' TERM INT
 sleep 1
 kill -0 "$nginx_pid" || { wait "$nginx_pid"; exit 1; }
+date +%s > run/renew.started
 echo '[nginx-proxy] ready'
 renew_loop() {
     sleep 60
     while :; do
         proxyctl renew || echo '[nginx-proxy] Renewal failed; inspect logs and retry.'
+        proxyctl cert-health || echo "[nginx-proxy] Check certificate health above." >&2
         sleep 43200
     done
 }
@@ -78,7 +80,7 @@ console_loop() {
         read -r cmd arg1 arg2 extra <<< "$line"
         [[ -n "$cmd" ]] || continue
         case "$cmd" in
-            help|check|reload|status|cert-list|renew|renew-test)
+            help|check|reload|status|cert-list|cert-health|renew|renew-test)
                 if [[ -z "$arg1" ]]; then proxyctl "$cmd" || true; else echo '[nginx-proxy] Unexpected arguments'; fi ;;
             cert)
                 if [[ -n "$arg1" && -n "$arg2" && -z "$extra" ]]; then proxyctl cert "$arg1" "$arg2" || true; else echo 'Usage: cert DOMAIN EMAIL'; fi ;;

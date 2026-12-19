@@ -1,53 +1,77 @@
-name: Build Pterodactyl NGINX Proxy
+name: Build NGINX Proxy
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   schedule:
-    - cron: '23 3 * * *'
+    - cron: '47 4 * * *'
   workflow_dispatch:
 permissions:
   contents: read
   packages: write
 concurrency:
-  group: nginx-proxy-publish
+  group: image-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: ghcr.io/ajoker96/pterodactyl_nginx-proxy
+      TAG: build-${{ github.run_id }}-${{ github.run_attempt }}
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Validate sources
-        run: |
-          for file in docker/start.sh docker/proxyctl tests/smoke.sh; do bash -n "$file"; done
-          python3 -m json.tool egg/egg-nginx-proxy.json >/dev/null
-      - name: Image name
-        id: image
-        shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - name: Fresh local image
-        uses: docker/build-push-action@v6
+      - uses: actions/checkout@v7
         with:
+          persist-credentials: false
+      - name: Validate sources and run local tests
+        run: bash tests/validate.sh
+      - name: Prepare Buildx
+        id: setup
+        continue-on-error: true
+        uses: docker/setup-buildx-action@v4
+      - name: Retry Buildx after download failure
+        if: steps.setup.outcome == 'failure'
+        uses: docker/setup-buildx-action@v4
+      - name: Fresh local build
+        id: first
+        continue-on-error: true
+        uses: docker/build-push-action@v7
+        with: &build
           context: .
+          platforms: linux/amd64
           pull: true
           no-cache: true
           load: true
-          tags: nginx-proxy:test
-      - name: Smoke tests
+          push: false
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Retry failed build once
+        if: steps.first.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with: *build
+      - name: Test container
         run: |
-          bash tests/smoke.sh nginx-proxy:test 80 443
-          bash tests/smoke.sh nginx-proxy:test 18080 18443
-      - uses: docker/login-action@v3
+          bash tests/smoke.sh "$IMAGE:$TAG" 80 443
+          bash tests/smoke.sh "$IMAGE:$TAG" 18080 18443
+      - name: Trivy image report
+        run: bash scripts/scan.sh "$IMAGE:$TAG"
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish tested image
-        env:
-          IMAGE: ${{ steps.image.outputs.name }}
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
-          set -euo pipefail
-          for tag in "build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 0.2.1 latest; do
-            docker tag nginx-proxy:test "$IMAGE:$tag"
-            docker push "$IMAGE:$tag"
+          set -Eeuo pipefail
+          bash scripts/retry.sh docker push "$IMAGE:$TAG"
+          for tag in 0.2.2 latest 0.2.1; do
+            docker tag "$IMAGE:$TAG" "$IMAGE:$tag"
+            bash scripts/retry.sh docker push "$IMAGE:$tag"
           done

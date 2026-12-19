@@ -4,13 +4,13 @@
     "version": "PTDL_v2",
     "update_url": null
   },
-  "exported_at": "2026-11-26T00:00:00+01:00",
+  "exported_at": "2026-12-19T00:00:00+01:00",
   "name": "Pterodactyl NGINX Proxy",
   "author": "ajoker96@users.noreply.github.com",
   "description": "Direct NGINX + Certbot reverse proxy. HTTP uses the primary allocation; HTTPS uses HTTPS_PORT matching an additional allocation. Recommended defaults 80 and 443.",
   "features": null,
   "docker_images": {
-    "NGINX Proxy (rolling v0.2.1)": "ghcr.io/ajoker96/pterodactyl_nginx-proxy:0.2.1"
+    "NGINX Proxy (rolling 0.2.2)": "ghcr.io/ajoker96/pterodactyl_nginx-proxy:0.2.2"
   },
   "file_denylist": [],
   "startup": "/opt/nginx-proxy/start.sh",

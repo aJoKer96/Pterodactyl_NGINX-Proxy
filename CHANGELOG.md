@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Certificate expiry and renewal health checks, Docker health status and deferred reload retries.
+- Build retries, refreshed Actions, Dependabot, Trivy and independent scheduled build checks.
+- Preserve 0.2.1 allocations, persistent data, VHost templates and rolling tag.
+
 ## 0.2.1 – Configurable listener ports
 - HTTP follows the primary allocation (`SERVER_PORT`); HTTPS uses editable-by-admin `HTTPS_PORT` (default 443).
 - Validate distinct ports 1–65535 and container unprivileged port floor.
