@@ -49,6 +49,11 @@ if [[ "$SERVER_PORT" != 80 ]]; then
     echo '[nginx-proxy] NOTE: public ACME HTTP-01 still requires TCP port 80 to reach this listener.'
 fi
 proxyctl check
+# HTTP can respond before the readiness delay ends. Publish the grace-period
+# timestamp before opening the listeners, without replacing renew.ok.
+started_tmp=$(mktemp run/renew.started.XXXXXXXX)
+date +%s > "$started_tmp"
+mv -fT "$started_tmp" run/renew.started
 nginx -p /home/container/ -c /home/container/run/nginx.conf -g 'daemon off;' &
 nginx_pid=$!
 renew_pid=''; console_pid=''
@@ -63,7 +68,6 @@ shutdown() {
 trap 'shutdown 0' TERM INT
 sleep 1
 kill -0 "$nginx_pid" || { wait "$nginx_pid"; exit 1; }
-date +%s > run/renew.started
 echo '[nginx-proxy] ready'
 renew_loop() {
     sleep 60
